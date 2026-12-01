@@ -152,7 +152,9 @@ def _build_environmental_background_css() -> str:
             }}
 
             /* Topbar flex alignment & segmented control styling */
-            .st-key-carbon_navbar [data-testid="stElementContainer"] {{
+            .st-key-carbon_navbar [data-testid="stElementContainer"],
+            .st-key-carbon_navbar [data-testid="stMarkdownContainer"],
+            .st-key-carbon_navbar [data-testid="stMarkdownContainer"] > * {{
                 margin-bottom: 0 !important;
             }}
 
