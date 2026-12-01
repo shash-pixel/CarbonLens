@@ -15,35 +15,60 @@ NAVIGATION_LABELS = {
 }
 
 
-def render_brand() -> None:
-    """Render CarbonLens branding inside the sidebar."""
-    st.sidebar.title("CarbonLens")
-    st.sidebar.caption(":material/eco: Environmental intelligence")
-    st.sidebar.caption("Hybrid LLM environmental estimation")
+def render_top_navigation(default_page: str = "Overview") -> str:
+    """Render the horizontal top navigation bar and return the active destination."""
+    with st.container(
+        border=True,
+        key="carbon_navbar",
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center",
+        wrap=True,
+        gap="medium",
+    ):
+        st.markdown(
+            """
+            <div class="carbon-brand">
+                <div class="carbon-brand-mark" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none"
+                         xmlns="http://www.w3.org/2000/svg">
+                        <path d="M19.5 4.5C13.2 4.5 7.4 7.3 5.2 12.6C4.4 14.5 4.6 16.9 6.1 18.4C7.6 19.9 10 20.1 11.9 19.3C17.2 17.1 19.5 11.3 19.5 4.5Z"
+                              fill="rgba(54, 197, 138, 0.16)"
+                              stroke="#83DDB4"
+                              stroke-width="1.75"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"/>
+                        <path d="M5.5 19L11.2 13.3L13.1 14.9L16.5 9.5"
+                              stroke="#36C58A"
+                              stroke-width="1.75"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"/>
+                    </svg>
+                </div>
+                <div class="carbon-brand-text">
+                    <div class="carbon-brand-title">CarbonLens</div>
+                    <div class="carbon-brand-sub">Environmental Intelligence</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+            width="content",
+        )
 
+        selected = st.segmented_control(
+            "Navigation",
+            options=list(NAVIGATION_LABELS),
+            format_func=lambda option: NAVIGATION_LABELS[option],
+            selection_mode="single",
+            default=default_page,
+            required=True,
+            label_visibility="collapsed",
+            key="carbonlens_active_page",
+            width="content",
+            wrap=True,
+        )
 
-def render_sidebar_navigation() -> str:
-    """Render sidebar navigation and return the selected destination."""
-    render_brand()
-    st.sidebar.divider()
-    st.sidebar.caption("WORKSPACE")
-
-    page = st.sidebar.radio(
-        "Navigation",
-        options=list(NAVIGATION_LABELS),
-        format_func=lambda option: NAVIGATION_LABELS[option],
-        label_visibility="collapsed",
-    )
-
-    st.sidebar.divider()
-    st.sidebar.caption("CARBONLENS PHILOSOPHY")
-    st.sidebar.caption(
-        "Measure what is observable. "
-        "Estimate what is defensible. "
-        "Disclose what is unknown."
-    )
-
-    return page
+    return str(selected or default_page)
 
 
 def render_page_header(title: str, subtitle: str) -> None:
@@ -186,51 +211,108 @@ def render_empty_state(title: str, message: str) -> None:
 
 
 def apply_chart_theme(figure: Any) -> Any:
-    """Apply the CarbonLens visual system to a Plotly figure."""
+    """Apply the CarbonLens glassmorphic visual system to a Plotly figure."""
+    is_pie = any(getattr(trace, "type", None) == "pie" for trace in figure.data)
+
+    if is_pie:
+        figure.update_layout(
+            paper_bgcolor="rgba(0, 0, 0, 0)",
+            plot_bgcolor="rgba(0, 0, 0, 0)",
+            font={"color": "#F1F5F9", "family": "Inter, Manrope, sans-serif"},
+            hoverlabel={
+                "bgcolor": "rgba(10, 20, 18, 0.94)",
+                "bordercolor": "rgba(131, 221, 180, 0.30)",
+                "font": {"color": "#F1F5F9", "size": 13},
+            },
+            legend={
+                "font": {"color": "#CBD5E1", "size": 12},
+                "orientation": "h",
+                "yanchor": "top",
+                "y": -0.06,
+                "xanchor": "center",
+                "x": 0.5,
+            },
+            margin={"l": 20, "r": 20, "t": 16, "b": 52},
+            hovermode="closest",
+        )
+        return figure
+
     figure.update_layout(
-        paper_bgcolor="#111D29",
-        plot_bgcolor="#111D29",
+        paper_bgcolor="rgba(0, 0, 0, 0)",
+        plot_bgcolor="rgba(0, 0, 0, 0)",
         font={"color": "#F1F5F9", "family": "Inter, Manrope, sans-serif"},
         hoverlabel={
-            "bgcolor": "#162433",
-            "bordercolor": "#263747",
+            "bgcolor": "rgba(10, 20, 18, 0.94)",
+            "bordercolor": "rgba(131, 221, 180, 0.30)",
             "font": {"color": "#F1F5F9", "size": 13},
         },
         legend={
-            "font": {"color": "#9AAABC", "size": 12},
+            "font": {"color": "#CBD5E1", "size": 12},
             "orientation": "h",
             "yanchor": "bottom",
             "y": 1.02,
             "xanchor": "left",
             "x": 0,
         },
-        margin={"l": 72, "r": 36, "t": 32, "b": 68},
+        margin={"l": 64, "r": 28, "t": 36, "b": 56},
         hovermode="x unified",
     )
 
     figure.update_xaxes(
         showgrid=False,
-        linecolor="#263747",
+        linecolor="rgba(255, 255, 255, 0.14)",
         automargin=True,
         tickfont={"color": "#9AAABC", "size": 12},
-        title_font={"color": "#9AAABC", "size": 13},
+        title_font={"color": "#CBD5E1", "size": 13},
         title_standoff=14,
         zeroline=False,
     )
 
     figure.update_yaxes(
-        gridcolor="rgba(38, 55, 71, 0.55)",
+        gridcolor="rgba(255, 255, 255, 0.08)",
         griddash="dot",
         gridwidth=1,
-        linecolor="#263747",
+        linecolor="rgba(255, 255, 255, 0.14)",
         tickfont={"color": "#9AAABC", "size": 12},
-        title_font={"color": "#9AAABC", "size": 13},
+        title_font={"color": "#CBD5E1", "size": 13},
         title_standoff=14,
         zeroline=False,
         automargin=True,
     )
 
     return figure
+
+
+def render_pathway_summary_strip(
+    empirical_count: int,
+    proxy_count: int,
+    unavailable_count: int,
+) -> None:
+    """Render a three-column pathway count and share summary strip."""
+    total = empirical_count + proxy_count + unavailable_count
+    items = [
+        ("Empirical", empirical_count, "#36C58A"),
+        ("Research Proxy", proxy_count, "#38BDF8"),
+        ("Unavailable", unavailable_count, "#64748B"),
+    ]
+    pills_html = []
+    for label, count, color in items:
+        pct = (count / total * 100.0) if total > 0 else 0.0
+        pills_html.append(
+            f'<div class="pathway-pill">'
+            f'<div class="pathway-pill-header">'
+            f'<span class="pathway-pill-dot" style="background:{color};"></span>'
+            f'<span>{label}</span>'
+            f'</div>'
+            f'<div class="pathway-pill-value">{count:,}</div>'
+            f'<div class="pathway-pill-share">{pct:.1f}% of requests</div>'
+            f'</div>'
+        )
+
+    st.markdown(
+        f'<div class="pathway-pill-grid">{"".join(pills_html)}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def render_reference_notice() -> None:

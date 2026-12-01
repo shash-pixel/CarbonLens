@@ -73,3 +73,44 @@ def test_history_renders_empty_state_without_errors() -> None:
     assert not app.exception
     assert app.title[0].value == "History"
     assert app.info
+
+
+def top_navigation_showcase() -> None:
+    """Render top horizontal navigation with isolated repository."""
+    from app import initialize_session_state, render_analyze_page, render_history_page, render_overview_page
+    from frontend.components import render_top_navigation
+    from frontend.styles import apply_theme
+
+    class EmptyRepository:
+        def list_recent(self, limit: int = 500) -> list:
+            return []
+
+    apply_theme()
+    initialize_session_state()
+    page = render_top_navigation()
+    repo = EmptyRepository()
+    if page == "Overview":
+        render_overview_page(repo)
+    elif page == "Analyze":
+        render_analyze_page(repo)
+    else:
+        render_history_page(repo)
+
+
+def test_top_navigation_switches_between_all_pages_without_sidebar() -> None:
+    """Horizontal top navigation switches cleanly across Overview, Analyze, and History."""
+    app = AppTest.from_function(top_navigation_showcase).run()
+
+    assert not app.exception
+    assert len(app.sidebar) == 0
+    assert app.title[0].value == "Overview"
+
+    app.session_state["carbonlens_active_page"] = "Analyze"
+    app.run()
+    assert not app.exception
+    assert app.title[0].value == "Analyze"
+
+    app.session_state["carbonlens_active_page"] = "History"
+    app.run()
+    assert not app.exception
+    assert app.title[0].value == "History"

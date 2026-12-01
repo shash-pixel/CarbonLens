@@ -423,34 +423,40 @@ def cumulative_footprint_data(
 def proxy_vs_calibrated_distribution(
     dataframe: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Return counts of empirical vs research proxy vs uncalibrated requests."""
+    """Return mutually exclusive counts and shares across estimation pathways."""
     if dataframe.empty:
-        return pd.DataFrame(columns=["category", "count"])
+        return pd.DataFrame(columns=["category", "count", "percentage"])
 
-    calibrated_count = len(
-        dataframe[
-            (dataframe["estimation_pathway"] == "empirical")
-            | (dataframe["estimation_status"] == "calibrated")
-        ]
+    is_empirical = (dataframe["estimation_pathway"] == "empirical") | (
+        dataframe["estimation_status"] == "calibrated"
     )
-    proxy_count = len(
-        dataframe[
-            (dataframe["estimation_pathway"] == "research_proxy")
-            | (dataframe["estimation_status"] == "research_proxy")
-        ]
+    is_proxy = (~is_empirical) & (
+        (dataframe["estimation_pathway"] == "research_proxy")
+        | (dataframe["estimation_status"] == "research_proxy")
     )
-    unavailable_count = len(
-        dataframe[
-            (dataframe["estimation_pathway"].isna())
-            | (dataframe["estimation_pathway"] == "none")
-            | (dataframe["estimation_status"] == "unavailable")
-        ]
-    )
+    is_unavailable = (~is_empirical) & (~is_proxy)
+
+    calibrated_count = int(is_empirical.sum())
+    proxy_count = int(is_proxy.sum())
+    unavailable_count = int(is_unavailable.sum())
+    total = len(dataframe)
 
     data = [
-        {"category": "Empirical / Calibrated", "count": calibrated_count},
-        {"category": "Research-Based Proxy", "count": proxy_count},
-        {"category": "Unavailable", "count": unavailable_count},
+        {
+            "category": "Empirical / Calibrated",
+            "count": calibrated_count,
+            "percentage": round((calibrated_count / total) * 100.0, 1) if total else 0.0,
+        },
+        {
+            "category": "Research-Based Proxy",
+            "count": proxy_count,
+            "percentage": round((proxy_count / total) * 100.0, 1) if total else 0.0,
+        },
+        {
+            "category": "Unavailable",
+            "count": unavailable_count,
+            "percentage": round((unavailable_count / total) * 100.0, 1) if total else 0.0,
+        },
     ]
 
     return pd.DataFrame([row for row in data if row["count"] > 0])

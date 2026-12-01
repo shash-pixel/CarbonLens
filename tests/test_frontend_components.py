@@ -13,12 +13,14 @@ def component_showcase() -> None:
         render_empty_state,
         render_kpi_card,
         render_page_header,
+        render_pathway_summary_strip,
         render_reference_notice,
         render_section_heading,
-        render_sidebar_navigation,
+        render_top_navigation,
     )
 
-    render_sidebar_navigation()
+    active_page = render_top_navigation()
+    assert active_page == "Overview"
     render_page_header(
         "Component check",
         "Verifying CarbonLens reusable interface elements.",
@@ -44,6 +46,7 @@ def component_showcase() -> None:
         "Published environmental context.",
     )
     render_reference_notice()
+    render_pathway_summary_strip(empirical_count=2, proxy_count=5, unavailable_count=1)
 
     chart = px.bar(
         x=["Reference"],

@@ -33,12 +33,13 @@ from frontend.components import (
     render_kpi_card,
     render_metric_with_bounds,
     render_page_header,
+    render_pathway_summary_strip,
     render_reference_notice,
     render_section_heading,
-    render_sidebar_navigation,
+    render_top_navigation,
     render_transparency_panel,
 )
-from frontend.styles import apply_overview_background, apply_theme
+from frontend.styles import apply_theme
 from integrations.gemini_client import GeminiClient, ProviderError
 from storage.database import Database
 from storage.repository import RequestRepository
@@ -504,9 +505,7 @@ def get_filtered_dashboard_data(
 
 
 def render_overview_page(repository: RequestRepository) -> None:
-    """Render the main sustainability analytics dashboard with cinematic environmental background."""
-    apply_overview_background()
-
+    """Render the main sustainability analytics dashboard with unified environmental theme."""
     render_page_header(
         "Overview",
         "Monitor Gemini usage, latency, and hybrid environmental footprint analytics.",
@@ -629,6 +628,7 @@ def render_overview_page(repository: RequestRepository) -> None:
                     color_discrete_sequence=["#36C58A"],
                 )
 
+                emissions_chart = apply_chart_theme(emissions_chart)
                 emissions_chart.update_traces(
                     marker={"line": {"color": "#83DDB4", "width": 1}},
                     opacity=0.95,
@@ -638,13 +638,13 @@ def render_overview_page(repository: RequestRepository) -> None:
                     height=360,
                     showlegend=False,
                     bargap=0.28,
-                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
+                    margin={"t": 28, "b": 56, "l": 64, "r": 24},
                 )
                 emissions_chart.update_xaxes(tickformat="%d %b", tickangle=-30, nticks=7)
                 emissions_chart.update_yaxes(rangemode="tozero", tickformat=".3f", title_standoff=16)
 
                 st.plotly_chart(
-                    apply_chart_theme(emissions_chart),
+                    emissions_chart,
                     use_container_width=True,
                     theme=None,
                     config={"displayModeBar": True, "displaylogo": False, "responsive": True},
@@ -675,12 +675,13 @@ def render_overview_page(repository: RequestRepository) -> None:
                     color_discrete_sequence=["#83DDB4"],
                 )
 
+                activity_chart = apply_chart_theme(activity_chart)
                 activity_chart.update_traces(
                     line={"color": "#83DDB4", "width": 3},
                     marker={
                         "color": "#36C58A",
                         "size": 8,
-                        "line": {"color": "#111D29", "width": 2},
+                        "line": {"color": "#0A1412", "width": 2},
                     },
                     fill="tozeroy",
                     fillcolor="rgba(54, 197, 138, 0.14)",
@@ -689,13 +690,13 @@ def render_overview_page(repository: RequestRepository) -> None:
                 activity_chart.update_layout(
                     height=360,
                     showlegend=False,
-                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
+                    margin={"t": 28, "b": 56, "l": 64, "r": 24},
                 )
                 activity_chart.update_xaxes(tickformat="%d %b", tickangle=-30, nticks=7)
                 activity_chart.update_yaxes(rangemode="tozero", nticks=6, tickformat="d", title_standoff=16)
 
                 st.plotly_chart(
-                    apply_chart_theme(activity_chart),
+                    activity_chart,
                     use_container_width=True,
                     theme=None,
                     config={"displayModeBar": True, "displaylogo": False, "responsive": True},
@@ -732,12 +733,34 @@ def render_overview_page(repository: RequestRepository) -> None:
                     },
                     color_discrete_sequence=["#36C58A", "#38BDF8", "#F59E0B"],
                 )
+                scatter_chart = apply_chart_theme(scatter_chart)
+                scatter_chart.update_traces(
+                    marker={
+                        "size": 9,
+                        "opacity": 0.9,
+                        "line": {"width": 1, "color": "rgba(10, 20, 18, 0.85)"},
+                    },
+                    hovertemplate=(
+                        "<b>%{fullData.name}</b><br>"
+                        "Input: %{x:,} tokens<br>"
+                        "Output: %{y:,} tokens<extra></extra>"
+                    ),
+                )
                 scatter_chart.update_layout(
-                    height=340,
-                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
+                    height=372,
+                    hovermode="closest",
+                    margin={"t": 44, "b": 56, "l": 64, "r": 24},
+                    legend={
+                        "orientation": "h",
+                        "yanchor": "bottom",
+                        "y": 1.02,
+                        "xanchor": "left",
+                        "x": 0,
+                        "title_text": "",
+                    },
                 )
                 st.plotly_chart(
-                    apply_chart_theme(scatter_chart),
+                    scatter_chart,
                     use_container_width=True,
                     theme=None,
                     config={"displayModeBar": True, "displaylogo": False, "responsive": True},
@@ -748,7 +771,7 @@ def render_overview_page(repository: RequestRepository) -> None:
         with st.container(border=True):
             render_section_heading(
                 "Estimation pathway distribution",
-                "Proportion of requests analyzed via proxy versus empirical calibrations.",
+                "Breakdown of recorded requests by empirical, research-proxy, or unavailable status.",
             )
             if dist_data.empty:
                 render_empty_state(
@@ -756,29 +779,82 @@ def render_overview_page(repository: RequestRepository) -> None:
                     "Submit prompts to inspect estimation pathway distributions.",
                 )
             else:
+                pathway_colors = {
+                    "Empirical / Calibrated": "#36C58A",
+                    "Research-Based Proxy": "#38BDF8",
+                    "Unavailable": "#64748B",
+                }
+                counts_lookup = dict(zip(dist_data["category"], dist_data["count"]))
+                empirical_count = int(counts_lookup.get("Empirical / Calibrated", 0))
+                proxy_count = int(counts_lookup.get("Research-Based Proxy", 0))
+                unavailable_count = int(counts_lookup.get("Unavailable", 0))
+                total_classified = empirical_count + proxy_count + unavailable_count
+
                 pie_chart = px.pie(
                     dist_data,
                     names="category",
                     values="count",
-                    hole=0.45,
-                    color_discrete_sequence=["#38BDF8", "#36C58A", "#94A3B8"],
+                    color="category",
+                    hole=0.64,
+                    color_discrete_map=pathway_colors,
+                    category_orders={
+                        "category": [
+                            "Empirical / Calibrated",
+                            "Research-Based Proxy",
+                            "Unavailable",
+                        ]
+                    },
                 )
+                pie_chart = apply_chart_theme(pie_chart)
                 pie_chart.update_traces(
+                    sort=False,
                     textposition="inside",
-                    textinfo="percent+label",
-                    hovertemplate="<b>%{label}</b><br>Requests: %{value}<extra></extra>",
+                    texttemplate="%{percent:.1%}",
+                    insidetextorientation="horizontal",
+                    textfont={"size": 12, "color": "#F8FAFC", "family": "Inter, sans-serif"},
+                    marker={"line": {"color": "rgba(10, 20, 18, 0.92)", "width": 2.5}},
+                    hovertemplate=(
+                        "<b>%{label}</b><br>"
+                        "Requests: %{value:,}<br>"
+                        "Share: %{percent:.1%}<extra></extra>"
+                    ),
                 )
                 pie_chart.update_layout(
-                    height=340,
-                    showlegend=False,
-                    margin={"t": 36, "b": 40, "l": 40, "r": 40},
+                    height=278,
+                    showlegend=True,
+                    margin={"t": 12, "b": 46, "l": 16, "r": 16},
+                    legend={
+                        "orientation": "h",
+                        "yanchor": "top",
+                        "y": -0.04,
+                        "xanchor": "center",
+                        "x": 0.5,
+                        "font": {"size": 12, "color": "#CBD5E1"},
+                    },
+                    annotations=[
+                        {
+                            "text": (
+                                f"<b>{total_classified:,}</b><br>"
+                                "<span style='font-size:11px;color:#9AAABC;'>Requests</span>"
+                            ),
+                            "x": 0.5,
+                            "y": 0.5,
+                            "font": {"size": 22, "color": "#F1F5F9", "family": "Inter, sans-serif"},
+                            "showarrow": False,
+                        }
+                    ],
                 )
                 st.plotly_chart(
-                    apply_chart_theme(pie_chart),
+                    pie_chart,
                     use_container_width=True,
                     theme=None,
                     config={"displayModeBar": True, "displaylogo": False, "responsive": True},
                     alt="Estimation pathway distribution donut chart.",
+                )
+                render_pathway_summary_strip(
+                    empirical_count=empirical_count,
+                    proxy_count=proxy_count,
+                    unavailable_count=unavailable_count,
                 )
 
     st.divider()
@@ -1320,13 +1396,14 @@ def main() -> None:
         page_title="CarbonLens",
         page_icon="◌",
         layout="wide",
+        initial_sidebar_state="collapsed",
     )
 
     apply_theme()
     initialize_session_state()
 
     repository = get_repository()
-    page = render_sidebar_navigation()
+    page = render_top_navigation()
 
     if page == "Overview":
         render_overview_page(repository)

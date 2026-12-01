@@ -268,8 +268,12 @@ def test_proxy_vs_calibrated_distribution() -> None:
     df = records_to_dataframe(records)
     dist = proxy_vs_calibrated_distribution(df)
     counts = dict(zip(dist["category"], dist["count"]))
+    pcts = dict(zip(dist["category"], dist["percentage"]))
     assert counts["Empirical / Calibrated"] == 1
     assert counts["Research-Based Proxy"] == 2
     assert counts["Unavailable"] == 1
+    assert pcts["Empirical / Calibrated"] == 25.0
+    assert pcts["Research-Based Proxy"] == 50.0
+    assert pcts["Unavailable"] == 25.0
 
 
