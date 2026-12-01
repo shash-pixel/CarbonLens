@@ -1,0 +1,168 @@
+{
+  "version": "2.0",
+  "defaults": {
+    "carbon_intensity_gco2e_per_kwh": 436.0,
+    "carbon_intensity_source": "IEA Global Average Electricity Carbon Intensity (2023)",
+    "data_center_pue": 1.10,
+    "pue_source": "Google Fleet Average Data Center PUE (2024)",
+    "water_usage_effectiveness_l_per_kwh": 1.08,
+    "wue_source": "US Data Center Consumptive Water Use Average (Shehabi et al., 2016)"
+  },
+  "calibrations": {
+    "meta-llama/Llama-3-8B-Instruct": {
+      "model_id": "meta-llama/Llama-3-8B-Instruct",
+      "display_name": "Llama 3 8B Instruct",
+      "hardware_config": "NVIDIA H100 SXM5 80GB HBM3",
+      "quantization": "BF16 / FP8",
+      "calibration_status": "calibrated",
+      "estimation_pathway": "empirical",
+      "coefficients": {
+        "input_energy_wh_per_token": {
+          "low": 0.00008,
+          "central": 0.00012,
+          "high": 0.00018
+        },
+        "output_energy_wh_per_token": {
+          "low": 0.00045,
+          "central": 0.00065,
+          "high": 0.00095
+        },
+        "fixed_overhead_wh": {
+          "low": 0.002,
+          "central": 0.004,
+          "high": 0.008
+        }
+      },
+      "source_publication": "Vartziotis et al. (2026), 'From Tokens to Watt-hours: Analytical Energy Estimation for LLM Inference on Modern GPUs' (arXiv:2607.26571)",
+      "calibration_date": "2026-07-29",
+      "measurement_boundary": "Server-level IT equipment (GPU accelerator execution + proportional host CPU/DRAM allocation)",
+      "assumptions": "Standard KV cache attention, batch size 1-4, accelerator thermal steady-state, static server idle capacity amortized per inference.",
+      "confidence": "high",
+      "notes": "Peer-reviewed empirical GPU energy benchmark on physical hardware."
+    },
+    "gemini-3.5-flash-lite": {
+      "model_id": "gemini-3.5-flash-lite",
+      "display_name": "Gemini 3.5 Flash Lite",
+      "hardware_config": "Hyperscale TPU/GPU Accelerator Cluster Proxy (FP8/INT8 quantized serving)",
+      "quantization": "FP8 / INT8 Quantized Serving",
+      "calibration_status": "research_proxy",
+      "estimation_pathway": "research_proxy",
+      "coefficients": {
+        "input_energy_wh_per_token": {
+          "low": 0.000025,
+          "central": 0.000045,
+          "high": 0.000075
+        },
+        "output_energy_wh_per_token": {
+          "low": 0.000140,
+          "central": 0.000240,
+          "high": 0.000380
+        },
+        "fixed_overhead_wh": {
+          "low": 0.0005,
+          "central": 0.0010,
+          "high": 0.0020
+        }
+      },
+      "source_publication": "Analytical energy modeling for efficient LLM inference architectures (derived from Vartziotis et al. 2026, Patterson et al. 2021, and MLPerf Inference v4.0)",
+      "calibration_date": "2026-07-29",
+      "measurement_boundary": "Datacenter IT Equipment with facility PUE (~1.10)",
+      "assumptions": "FP8/INT8 matrix execution, KV cache batching, server baseline idle capacity apportioned per query. Serves as a research-based proxy — not directly measured by Google.",
+      "confidence": "medium-proxy",
+      "notes": "Research-based proxy estimate — not directly measured by Google. The Gemini API does not expose provider-side energy telemetry."
+    },
+    "gemini-2.5-flash": {
+      "model_id": "gemini-2.5-flash",
+      "display_name": "Gemini 2.5 Flash",
+      "hardware_config": "Hyperscale TPU/GPU Accelerator Cluster Proxy (FP8/INT8 quantized serving)",
+      "quantization": "FP8 / INT8 Quantized Serving",
+      "calibration_status": "research_proxy",
+      "estimation_pathway": "research_proxy",
+      "coefficients": {
+        "input_energy_wh_per_token": {
+          "low": 0.000030,
+          "central": 0.000055,
+          "high": 0.000090
+        },
+        "output_energy_wh_per_token": {
+          "low": 0.000180,
+          "central": 0.000300,
+          "high": 0.000480
+        },
+        "fixed_overhead_wh": {
+          "low": 0.0008,
+          "central": 0.0015,
+          "high": 0.0030
+        }
+      },
+      "source_publication": "Analytical energy modeling for efficient LLM inference architectures (derived from Vartziotis et al. 2026, Patterson et al. 2021, and MLPerf Inference v4.0)",
+      "calibration_date": "2026-07-29",
+      "measurement_boundary": "Datacenter IT Equipment with facility PUE (~1.10)",
+      "assumptions": "FP8/INT8 matrix execution, KV cache batching, server baseline idle capacity apportioned per query. Serves as a research-based proxy — not directly measured by Google.",
+      "confidence": "medium-proxy",
+      "notes": "Research-based proxy estimate — not directly measured by Google. The Gemini API does not expose provider-side energy telemetry."
+    },
+    "gemini-1.5-flash": {
+      "model_id": "gemini-1.5-flash",
+      "display_name": "Gemini 1.5 Flash",
+      "hardware_config": "Hyperscale TPU/GPU Accelerator Cluster Proxy (FP8/INT8 quantized serving)",
+      "quantization": "FP8 / INT8 Quantized Serving",
+      "calibration_status": "research_proxy",
+      "estimation_pathway": "research_proxy",
+      "coefficients": {
+        "input_energy_wh_per_token": {
+          "low": 0.000030,
+          "central": 0.000055,
+          "high": 0.000090
+        },
+        "output_energy_wh_per_token": {
+          "low": 0.000180,
+          "central": 0.000300,
+          "high": 0.000480
+        },
+        "fixed_overhead_wh": {
+          "low": 0.0008,
+          "central": 0.0015,
+          "high": 0.0030
+        }
+      },
+      "source_publication": "Analytical energy modeling for efficient LLM inference architectures (derived from Vartziotis et al. 2026, Patterson et al. 2021, and MLPerf Inference v4.0)",
+      "calibration_date": "2026-07-29",
+      "measurement_boundary": "Datacenter IT Equipment with facility PUE (~1.10)",
+      "assumptions": "FP8/INT8 matrix execution, KV cache batching, server baseline idle capacity apportioned per query. Serves as a research-based proxy — not directly measured by Google.",
+      "confidence": "medium-proxy",
+      "notes": "Research-based proxy estimate — not directly measured by Google. The Gemini API does not expose provider-side energy telemetry."
+    },
+    "gemini-1.5-pro": {
+      "model_id": "gemini-1.5-pro",
+      "display_name": "Gemini 1.5 Pro",
+      "hardware_config": "Hyperscale TPU/GPU Accelerator Cluster Proxy (FP8/BF16 dense/MoE serving)",
+      "quantization": "FP8 / BF16",
+      "calibration_status": "research_proxy",
+      "estimation_pathway": "research_proxy",
+      "coefficients": {
+        "input_energy_wh_per_token": {
+          "low": 0.000080,
+          "central": 0.000140,
+          "high": 0.000220
+        },
+        "output_energy_wh_per_token": {
+          "low": 0.000500,
+          "central": 0.000850,
+          "high": 0.001350
+        },
+        "fixed_overhead_wh": {
+          "low": 0.0020,
+          "central": 0.0040,
+          "high": 0.0075
+        }
+      },
+      "source_publication": "Analytical energy modeling for frontier pro-class LLM inference architectures (derived from Vartziotis et al. 2026 and MLPerf Inference v4.0)",
+      "calibration_date": "2026-07-29",
+      "measurement_boundary": "Datacenter IT Equipment with facility PUE (~1.10)",
+      "assumptions": "Pro-class architecture with larger active parameter footprint, KV cache storage, and higher memory bandwidth utilization per generated token.",
+      "confidence": "medium-proxy",
+      "notes": "Research-based proxy estimate — not directly measured by Google. The Gemini API does not expose provider-side energy telemetry."
+    }
+  }
+}

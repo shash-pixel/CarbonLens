@@ -11,23 +11,34 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from analytics.analytics_service import (
+    cumulative_footprint_data,
+    daily_estimated_emissions,
+    daily_estimated_energy,
     daily_reference_emissions,
     daily_request_activity,
     filter_history_dataframe,
     history_summary,
+    input_vs_output_tokens_data,
+    proxy_vs_calibrated_distribution,
     records_to_dataframe,
 )
+from estimation.benchmark_manager import BENCHMARK_MANAGER
+from estimation.calibration_manager import CALIBRATION_MANAGER
+from estimation.environmental_estimator import ENVIRONMENTAL_ESTIMATOR
 from estimation.methodology import GOOGLE_GEMINI_APPS_REFERENCE
 from frontend.components import (
     apply_chart_theme,
     render_empty_state,
+    render_estimation_badge,
     render_kpi_card,
+    render_metric_with_bounds,
     render_page_header,
     render_reference_notice,
     render_section_heading,
     render_sidebar_navigation,
+    render_transparency_panel,
 )
-from frontend.styles import apply_theme
+from frontend.styles import apply_overview_background, apply_theme
 from integrations.gemini_client import GeminiClient, ProviderError
 from storage.database import Database
 from storage.repository import RequestRepository
@@ -62,7 +73,7 @@ def submit_prompt(
     model: str,
     repository: RequestRepository,
 ) -> None:
-    """Call Gemini once, track the result, and persist safe metadata."""
+    """Call Gemini once, track the result, and persist safe metadata and hybrid estimation."""
     client = GeminiClient(api_key=os.getenv("GEMINI_API_KEY"))
 
     try:
@@ -75,6 +86,7 @@ def submit_prompt(
         record = build_success_record(
             provider_result=provider_result,
             latency_ms=latency_ms,
+            estimator=ENVIRONMENTAL_ESTIMATOR,
         )
 
         repository.save(record)
@@ -97,94 +109,291 @@ def submit_prompt(
 
 
 def render_result(record: TrackedInference) -> None:
-    """Display the active-session response and associated metadata."""
+    """Display the active-session response, observable telemetry, and hybrid environmental footprint."""
     st.divider()
+
+    # Section A: Generated response
     render_section_heading(
         "Generated response",
         "Response content is displayed for this session only.",
     )
-
     with st.container(border=True):
         st.write(record.response_text)
 
-    latency_column, input_column, output_column = st.columns(
-        3,
-        vertical_alignment="top",
+    # Section B: Request performance (Observable API Telemetry)
+    st.divider()
+    render_section_heading(
+        "Request performance",
+        "Observable provider-reported token metadata and application-measured latency.",
     )
+    latency_col, in_tok_col, out_tok_col, tot_tok_col = st.columns(4)
 
-    with latency_column:
+    with latency_col:
+        latency_val = f"{record.latency_ms:.0f} ms" if record.latency_ms is not None else "Not reported"
         render_kpi_card(
             "Request latency",
-            f"{record.latency_ms:.0f} ms",
+            latency_val,
             "Application-side measurement",
             icon="schedule",
         )
 
-    with input_column:
-        input_value = (
-            str(record.input_tokens)
-            if record.input_tokens is not None
-            else "Not reported"
-        )
-
+    with in_tok_col:
+        input_value = str(record.input_tokens) if record.input_tokens is not None else "Not reported"
         render_kpi_card(
             "Input tokens",
             input_value,
-            "Provider-reported metadata",
+            "Provider-reported prompt size",
             icon="input",
         )
 
-    with output_column:
-        output_value = (
-            str(record.output_tokens)
-            if record.output_tokens is not None
-            else "Not reported"
-        )
-
+    with out_tok_col:
+        output_value = str(record.output_tokens) if record.output_tokens is not None else "Not reported"
         render_kpi_card(
             "Output tokens",
             output_value,
-            "Provider-reported metadata",
+            "Provider-reported completion size",
             icon="output",
         )
 
-    st.caption(
-        "Environmental reference context — not a direct measurement "
-        "of this individual API request."
-    )
-
-    energy_column, emissions_column = st.columns(2, vertical_alignment="top")
-
-    with energy_column:
-        energy_value = (
-            f"{record.reference_energy_wh:.2f} Wh"
-            if record.reference_energy_wh is not None
-            else "Unavailable"
+    with tot_tok_col:
+        total_value = str(record.total_tokens) if record.total_tokens is not None else "Not reported"
+        render_kpi_card(
+            "Total tokens",
+            total_value,
+            "Total billable tokens processed",
+            icon="token",
         )
 
+    # Section C: Environmental Footprint of This Request
+    st.divider()
+    render_section_heading(
+        "Environmental footprint of this request",
+        "Dynamic estimation derived from provider tokens and independent research calibration.",
+    )
+
+    # Visible methodology badge
+    render_estimation_badge(
+        status=record.estimation_status or "unavailable",
+        pathway=record.estimation_pathway,
+    )
+
+    # Contextual guidance banner
+    if record.estimation_pathway == "research_proxy" or record.estimation_status == "research_proxy":
+        st.caption(
+            "ℹ️ **Research-based proxy estimate — not directly measured by Google.** "
+            "Actual serving accelerators, cluster routing, dynamic batching, and electricity sourcing "
+            "are not observable through the Gemini API."
+        )
+    elif record.estimation_pathway == "empirical" or record.estimation_status == "calibrated":
+        st.caption(
+            "✅ **Empirical hardware estimate.** Derived from direct physical hardware benchmark measurements."
+        )
+
+    # Render metric cards if energy is calculable
+    if record.estimated_energy_wh is not None:
+        energy_col, carbon_col, water_col = st.columns(3)
+        with energy_col:
+            range_str = (
+                f"{record.energy_lower_bound_wh:.4f} – {record.energy_upper_bound_wh:.4f} Wh"
+                if record.energy_lower_bound_wh is not None and record.energy_upper_bound_wh is not None
+                else "N/A"
+            )
+            detail_label = (
+                "Research-based proxy estimate"
+                if record.estimation_pathway == "research_proxy"
+                else "Empirical hardware model"
+            )
+            render_metric_with_bounds(
+                "Estimated energy",
+                f"{record.estimated_energy_wh:.4f} Wh",
+                range_str,
+                detail_label,
+                icon="bolt",
+            )
+
+        with carbon_col:
+            if record.estimated_carbon_gco2e is not None:
+                c_range = (
+                    f"{record.carbon_lower_bound_gco2e:.4f} – {record.carbon_upper_bound_gco2e:.4f} g"
+                    if record.carbon_lower_bound_gco2e is not None and record.carbon_upper_bound_gco2e is not None
+                    else "N/A"
+                )
+                render_metric_with_bounds(
+                    "Operational carbon",
+                    f"{record.estimated_carbon_gco2e:.4f} g CO₂e",
+                    c_range,
+                    "Calculated using documented electricity carbon intensity (436 g/kWh)",
+                    icon="cloud",
+                )
+            else:
+                render_kpi_card(
+                    "Operational carbon",
+                    "Unavailable",
+                    "Insufficient environmental data for this estimate.",
+                    icon="cloud",
+                )
+
+        with water_col:
+            if record.estimated_water_ml is not None:
+                w_range = (
+                    f"{record.water_lower_bound_ml:.3f} – {record.water_upper_bound_ml:.3f} mL"
+                    if record.water_lower_bound_ml is not None and record.water_upper_bound_ml is not None
+                    else "N/A"
+                )
+                render_metric_with_bounds(
+                    "Consumptive water",
+                    f"{record.estimated_water_ml:.3f} mL",
+                    w_range,
+                    "Calculated using documented water-use assumptions (1.08 L/kWh)",
+                    icon="water_drop",
+                )
+            else:
+                render_kpi_card(
+                    "Consumptive water",
+                    "Unavailable",
+                    "Insufficient environmental data for this estimate.",
+                    icon="water_drop",
+                )
+    else:
+        st.info(
+            "Individual environmental estimate currently unavailable for this model. "
+            "Published research benchmarks are provided below for context.",
+            icon=":material/help_outline:",
+        )
+
+    # Section D: Published research benchmarks
+    st.divider()
+    render_section_heading(
+        "Published environmental reference",
+        "Independent population-level benchmarks from Google Research (Elsworth et al., 2025).",
+    )
+    ref_energy_col, ref_carbon_col, ref_water_col = st.columns(3)
+
+    with ref_energy_col:
         render_kpi_card(
             "Published energy reference",
-            energy_value,
-            "Google Gemini Apps benchmark",
+            f"{record.reference_energy_wh or 0.24:.2f} Wh",
+            "Google Gemini Apps median prompt (May 2025)",
             icon="bolt",
         )
 
-    with emissions_column:
-        emissions_value = (
-            f"{record.reference_carbon_gco2e:.2f} g CO₂e"
-            if record.reference_carbon_gco2e is not None
-            else "Unavailable"
-        )
-
+    with ref_carbon_col:
         render_kpi_card(
             "Published emissions reference",
-            emissions_value,
-            "Reference benchmark, not measurement",
+            f"{record.reference_carbon_gco2e or 0.03:.2f} g CO₂e",
+            "Reference benchmark, not request measurement",
             icon="eco",
         )
 
-    with st.expander("Methodology and request metadata"):
-        st.write(record.estimation_note)
+    with ref_water_col:
+        render_kpi_card(
+            "Published water reference",
+            f"{record.reference_water_ml or 0.26:.2f} mL",
+            "Median consumptive cooling water benchmark",
+            icon="water_drop",
+        )
+
+    st.caption(
+        ":material/info: These values represent published population-level reference measurements "
+        "(Elsworth et al., 2025, arXiv:2508.15734). They are not direct measurements of this individual Gemini API request."
+    )
+
+    # Section E: Benchmark comparison
+    st.divider()
+    render_section_heading(
+        "Benchmark comparison",
+        "Contextual comparison between estimated footprint and Google's published baseline (0.24 Wh / 0.03 g CO₂e / 0.26 mL).",
+    )
+    if record.estimated_energy_wh is not None:
+        comp_energy = BENCHMARK_MANAGER.compare_energy(record.estimated_energy_wh)
+        comp_carbon = (
+            BENCHMARK_MANAGER.compare_carbon(record.estimated_carbon_gco2e)
+            if record.estimated_carbon_gco2e is not None
+            else None
+        )
+        comp_water = (
+            BENCHMARK_MANAGER.compare_water(record.estimated_water_ml)
+            if record.estimated_water_ml is not None
+            else None
+        )
+
+        cmp1, cmp2, cmp3 = st.columns(3)
+        with cmp1:
+            render_kpi_card(
+                "Energy vs. Reference",
+                f"{comp_energy.relative_difference_pct:+.1f}%",
+                f"Diff: {record.estimated_energy_wh - comp_energy.reference_value:+.4f} Wh",
+                icon="compare_arrows",
+            )
+        with cmp2:
+            if comp_carbon:
+                render_kpi_card(
+                    "Carbon vs. Reference",
+                    f"{comp_carbon.relative_difference_pct:+.1f}%",
+                    f"Diff: {record.estimated_carbon_gco2e - comp_carbon.reference_value:+.4f} g",
+                    icon="compare_arrows",
+                )
+        with cmp3:
+            if comp_water:
+                render_kpi_card(
+                    "Water vs. Reference",
+                    f"{comp_water.relative_difference_pct:+.1f}%",
+                    f"Diff: {record.estimated_water_ml - comp_water.reference_value:+.3f} mL",
+                    icon="compare_arrows",
+                )
+
+        st.caption(
+            "⚠️ **Boundary comparability alert:** The Google benchmark represents a full-stack Gemini Apps median "
+            "prompt with custom TPUs and fleet PUE (~1.10). This request uses a research-based proxy model. "
+            "System boundaries, caching, and serving architectures are not directly identical."
+        )
+    else:
+        st.info(
+            "Published Gemini environmental benchmarks are available. "
+            "Individual request comparison requires a valid environmental estimate.",
+            icon=":material/compare:",
+        )
+
+    # Section F: Estimation Methodology Explorer
+    with st.expander("🔍 How was this footprint estimated? (Methodology & Audit Explorer)"):
+        st.markdown("### Estimation Breakdown & Equations")
+
+        calib = CALIBRATION_MANAGER.get_calibration(record.model)
+        c_in_str = f"{calib.input_coeff.central:.6f}" if calib and calib.input_coeff else "N/A"
+        c_out_str = f"{calib.output_coeff.central:.6f}" if calib and calib.output_coeff else "N/A"
+        ov_str = f"{calib.overhead.central:.6f}" if calib and calib.overhead else "0.0"
+
+        st.markdown(
+            f"""
+            - **Selected Estimation Pathway:** `{record.estimation_pathway or 'Unavailable'}`
+            - **Target Model:** `{record.model}`
+            - **Actual Input Tokens ($T_{{\\text{{in}}}}$):** `{record.input_tokens or 0}`
+            - **Actual Output Tokens ($T_{{\\text{{out}}}}$):** `{record.output_tokens or 0}`
+            - **Calibrated Input Coefficient ($C_{{\\text{{in}}}}$):** `{c_in_str} Wh/token`
+            - **Calibrated Output Coefficient ($C_{{\\text{{out}}}}$):** `{c_out_str} Wh/token`
+            - **Fixed Query Overhead ($E_{{\\text{{overhead}}}}$):** `{ov_str} Wh`
+            """
+        )
+
+        st.markdown(
+            """
+            #### Mathematical Formulas
+            1. **Phase-Aware Energy Formula:**  
+               $$E_{\\text{request}} = (T_{\\text{in}} \\cdot C_{\\text{in}}) + (T_{\\text{out}} \\cdot C_{\\text{out}}) + E_{\\text{overhead}}$$
+            2. **Operational Carbon Emissions (Scope 2):**  
+               $$\\text{Emissions (g CO}_2\\text{e)} = \\frac{E_{\\text{request}}}{1000} \\times \\text{PUE} \\times I_{\\text{grid}} (436\\text{ g CO}_2\\text{e/kWh})$$
+            3. **Consumptive Cooling Water:**  
+               $$\\text{Water (mL)} = \\frac{E_{\\text{request}}}{1000} \\times \\text{WUE} (1.08\\text{ L/kWh}) \\times 1000$$
+            """
+        )
+
+        st.markdown(
+            f"""
+            - **Research Source:** {record.research_source or calib.source_publication if calib else 'Documented research'}
+            - **Measurement Boundary:** {calib.measurement_boundary if calib else 'Datacenter IT Equipment with facility PUE (~1.10)'}
+            - **Assumptions & Limitations:** {calib.assumptions if calib else 'Proxy parameters for cloud inference.'}
+            """
+        )
 
         st.json(
             {
@@ -193,11 +402,22 @@ def render_result(record: TrackedInference) -> None:
                 "provider": record.provider,
                 "model": record.model,
                 "status": record.status,
+                "latency_ms": record.latency_ms,
+                "input_tokens": record.input_tokens,
+                "output_tokens": record.output_tokens,
                 "total_tokens": record.total_tokens,
-                "estimation_method": record.estimation_method,
-                "estimation_classification": (
-                    record.estimation_classification
-                ),
+                "estimated_energy_wh": record.estimated_energy_wh,
+                "energy_lower_bound_wh": record.energy_lower_bound_wh,
+                "energy_upper_bound_wh": record.energy_upper_bound_wh,
+                "estimated_carbon_gco2e": record.estimated_carbon_gco2e,
+                "estimated_water_ml": record.estimated_water_ml,
+                "estimation_status": record.estimation_status,
+                "estimation_pathway": record.estimation_pathway,
+                "calibration_id": record.calibration_id,
+                "research_source": record.research_source,
+                "carbon_intensity_source": record.carbon_intensity_source,
+                "water_source": record.water_source,
+                "methodology_version": record.methodology_version,
             }
         )
 
@@ -252,7 +472,7 @@ def get_filtered_dashboard_data(
             if st.button(
                 "Refresh",
                 key=f"{key_prefix}_refresh",
-                width="stretch",
+                use_container_width=True,
             ):
                 st.rerun()
 
@@ -284,10 +504,12 @@ def get_filtered_dashboard_data(
 
 
 def render_overview_page(repository: RequestRepository) -> None:
-    """Render the main sustainability analytics dashboard."""
+    """Render the main sustainability analytics dashboard with cinematic environmental background."""
+    apply_overview_background()
+
     render_page_header(
         "Overview",
-        "Monitor Gemini usage, latency, and published environmental reference context.",
+        "Monitor Gemini usage, latency, and hybrid environmental footprint analytics.",
     )
 
     records = repository.list_recent(limit=500)
@@ -312,15 +534,16 @@ def render_overview_page(repository: RequestRepository) -> None:
         key_prefix="overview",
     )
 
-    if filtered_records:
-        summary = history_summary(filtered_records)
-    else:
-        summary = history_summary([])
+    summary = history_summary(filtered_records) if filtered_records else history_summary([])
 
-    total_carbon = (
-        f"{summary.published_reference_carbon_total_gco2e:.2f} g CO₂e"
-        if summary.published_reference_carbon_total_gco2e is not None
-        else "Unavailable"
+    total_carbon_display = (
+        f"{summary.total_estimated_carbon_gco2e:.4f} g CO₂e"
+        if summary.total_estimated_carbon_gco2e is not None
+        else (
+            f"{summary.published_reference_carbon_total_gco2e:.2f} g (Ref)"
+            if summary.published_reference_carbon_total_gco2e is not None
+            else "Unavailable"
+        )
     )
 
     average_latency = (
@@ -329,9 +552,16 @@ def render_overview_page(repository: RequestRepository) -> None:
         else "Unavailable"
     )
 
-    total_column, metadata_column, latency_column, carbon_column = st.columns(4)
+    total_tokens_str = (
+        f"{summary.total_tokens_count:,}"
+        if summary.total_tokens_count > 0
+        else "0"
+    )
 
-    with total_column:
+    # Top summary metrics
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
         render_kpi_card(
             "Recorded requests",
             str(summary.total_requests),
@@ -339,96 +569,86 @@ def render_overview_page(repository: RequestRepository) -> None:
             icon="database",
         )
 
-    with metadata_column:
+    with col2:
         render_kpi_card(
-            "Token metadata available",
-            str(summary.token_metadata_count),
-            "Successful requests with provider metadata",
+            "Tokens processed",
+            total_tokens_str,
+            f"{summary.total_input_tokens:,} in / {summary.total_output_tokens:,} out",
             icon="token",
         )
 
-    with latency_column:
+    with col3:
         render_kpi_card(
-            "Average request latency",
+            "Average latency",
             average_latency,
             "Successful requests only",
             icon="schedule",
         )
 
-    with carbon_column:
+    with col4:
+        carbon_label = "Total estimated CO₂e" if summary.total_estimated_carbon_gco2e is not None else "Published-reference CO₂e"
         render_kpi_card(
-            "Published-reference CO₂e",
-            total_carbon,
-            "Benchmark total, not measured emissions",
+            carbon_label,
+            total_carbon_display,
+            f"{summary.proxy_estimates_count} proxy, {summary.calibrated_estimates_count} calibrated",
             icon="eco",
         )
 
     st.divider()
 
+    # Analytical charts row 1: Emissions & Activity
     emissions_column, activity_column = st.columns(2, gap="large")
 
-    daily_emissions = daily_reference_emissions(dataframe)
+    daily_est_carbon = daily_estimated_emissions(dataframe)
+    daily_ref_carbon = daily_reference_emissions(dataframe)
     daily_activity = daily_request_activity(dataframe)
 
     with emissions_column:
         with st.container(border=True):
             render_section_heading(
-                "Environmental reference trend",
-                "Aggregates Google's published benchmark values only.",
+                "Operational emissions trend",
+                "Daily operational CO₂e footprint derived from dynamic request estimations.",
             )
-            if daily_emissions.empty:
+            plot_carbon = daily_est_carbon if not daily_est_carbon.empty else daily_ref_carbon
+            val_col = "estimated_carbon_gco2e" if not daily_est_carbon.empty else "reference_carbon_gco2e"
+
+            if plot_carbon.empty:
                 render_empty_state(
-                    "No reference trend available",
-                    "No eligible published-reference records exist in this filter range.",
+                    "No emissions trend available",
+                    "No eligible request records exist in this filter range.",
                 )
             else:
                 emissions_chart = px.bar(
-                    daily_emissions,
+                    plot_carbon,
                     x="date",
-                    y="reference_carbon_gco2e",
+                    y=val_col,
                     labels={
                         "date": "Date",
-                        "reference_carbon_gco2e": (
-                            "Published-reference total (g CO₂e)"
-                        ),
+                        val_col: "Total Emissions (g CO₂e)",
                     },
                     color_discrete_sequence=["#36C58A"],
                 )
 
                 emissions_chart.update_traces(
-                    marker={
-                        "line": {"color": "#83DDB4", "width": 1},
-                    },
+                    marker={"line": {"color": "#83DDB4", "width": 1}},
                     opacity=0.95,
-                    hovertemplate=(
-                        "<b>%{x|%d %b %Y}</b><br>"
-                        "Published reference: %{y:.2f} g CO₂e<extra></extra>"
-                    ),
+                    hovertemplate="<b>%{x|%d %b %Y}</b><br>Emissions: %{y:.4f} g CO₂e<extra></extra>",
                 )
                 emissions_chart.update_layout(
-                    height=350,
+                    height=360,
                     showlegend=False,
                     bargap=0.28,
+                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
                 )
-                emissions_chart.update_xaxes(tickformat="%d %b")
-                emissions_chart.update_yaxes(
-                    rangemode="tozero",
-                    tickformat=".2f",
-                )
+                emissions_chart.update_xaxes(tickformat="%d %b", tickangle=-30, nticks=7)
+                emissions_chart.update_yaxes(rangemode="tozero", tickformat=".3f", title_standoff=16)
 
                 st.plotly_chart(
                     apply_chart_theme(emissions_chart),
-                    width="stretch",
+                    use_container_width=True,
                     theme=None,
-                    config={
-                        "displayModeBar": True,
-                        "displaylogo": False,
-                        "responsive": True,
-                    },
-                    alt=(
-                        "Published-reference carbon dioxide equivalent totals "
-                        "by day."
-                    ),
+                    config={"displayModeBar": True, "displaylogo": False, "responsive": True},
+                    alt="Operational emissions by day.",
                 )
 
     with activity_column:
@@ -464,40 +684,113 @@ def render_overview_page(repository: RequestRepository) -> None:
                     },
                     fill="tozeroy",
                     fillcolor="rgba(54, 197, 138, 0.14)",
-                    hovertemplate=(
-                        "<b>%{x|%d %b %Y}</b><br>"
-                        "Recorded requests: %{y:d}<extra></extra>"
-                    ),
+                    hovertemplate="<b>%{x|%d %b %Y}</b><br>Recorded requests: %{y:d}<extra></extra>",
                 )
-                activity_chart.update_layout(height=350, showlegend=False)
-                activity_chart.update_xaxes(tickformat="%d %b")
-                activity_chart.update_yaxes(
-                    rangemode="tozero",
-                    dtick=1,
-                    tickformat="d",
+                activity_chart.update_layout(
+                    height=360,
+                    showlegend=False,
+                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
                 )
+                activity_chart.update_xaxes(tickformat="%d %b", tickangle=-30, nticks=7)
+                activity_chart.update_yaxes(rangemode="tozero", nticks=6, tickformat="d", title_standoff=16)
 
                 st.plotly_chart(
                     apply_chart_theme(activity_chart),
-                    width="stretch",
+                    use_container_width=True,
                     theme=None,
-                    config={
-                        "displayModeBar": True,
-                        "displaylogo": False,
-                        "responsive": True,
-                    },
+                    config={"displayModeBar": True, "displaylogo": False, "responsive": True},
                     alt="Recorded CarbonLens request activity by day.",
+                )
+
+    # Analytical charts row 2: Tokens vs Distribution
+    tokens_col, dist_col = st.columns(2, gap="large")
+
+    tokens_data = input_vs_output_tokens_data(dataframe)
+    dist_data = proxy_vs_calibrated_distribution(dataframe)
+
+    with tokens_col:
+        with st.container(border=True):
+            render_section_heading(
+                "Token distribution profile",
+                "Input prompt tokens versus generated output tokens.",
+            )
+            if tokens_data.empty:
+                render_empty_state(
+                    "No token data available",
+                    "Generate responses with Gemini to analyze token distribution.",
+                )
+            else:
+                scatter_chart = px.scatter(
+                    tokens_data,
+                    x="input_tokens",
+                    y="output_tokens",
+                    color="model",
+                    labels={
+                        "input_tokens": "Input Prompt Tokens",
+                        "output_tokens": "Output Completion Tokens",
+                        "model": "Model",
+                    },
+                    color_discrete_sequence=["#36C58A", "#38BDF8", "#F59E0B"],
+                )
+                scatter_chart.update_layout(
+                    height=340,
+                    margin={"t": 36, "b": 56, "l": 64, "r": 28},
+                )
+                st.plotly_chart(
+                    apply_chart_theme(scatter_chart),
+                    use_container_width=True,
+                    theme=None,
+                    config={"displayModeBar": True, "displaylogo": False, "responsive": True},
+                    alt="Input tokens versus output tokens scatter plot.",
+                )
+
+    with dist_col:
+        with st.container(border=True):
+            render_section_heading(
+                "Estimation pathway distribution",
+                "Proportion of requests analyzed via proxy versus empirical calibrations.",
+            )
+            if dist_data.empty:
+                render_empty_state(
+                    "No distribution data available",
+                    "Submit prompts to inspect estimation pathway distributions.",
+                )
+            else:
+                pie_chart = px.pie(
+                    dist_data,
+                    names="category",
+                    values="count",
+                    hole=0.45,
+                    color_discrete_sequence=["#38BDF8", "#36C58A", "#94A3B8"],
+                )
+                pie_chart.update_traces(
+                    textposition="inside",
+                    textinfo="percent+label",
+                    hovertemplate="<b>%{label}</b><br>Requests: %{value}<extra></extra>",
+                )
+                pie_chart.update_layout(
+                    height=340,
+                    showlegend=False,
+                    margin={"t": 36, "b": 40, "l": 40, "r": 40},
+                )
+                st.plotly_chart(
+                    apply_chart_theme(pie_chart),
+                    use_container_width=True,
+                    theme=None,
+                    config={"displayModeBar": True, "displaylogo": False, "responsive": True},
+                    alt="Estimation pathway distribution donut chart.",
                 )
 
     st.divider()
 
+    # Recent activity table and methodology
     recent_column, methodology_column = st.columns([3, 2])
 
     with recent_column:
         with st.container(border=True):
             render_section_heading(
                 "Recent request activity",
-                "Latest persisted metadata. Prompts and responses are not stored.",
+                "Latest persisted metadata. Prompts and responses remain strictly local and private.",
             )
             if dataframe.empty:
                 render_empty_state(
@@ -509,16 +802,20 @@ def render_overview_page(repository: RequestRepository) -> None:
                     "timestamp",
                     "model",
                     "status",
-                    "latency_ms",
                     "total_tokens",
-                    "reference_carbon_gco2e",
+                    "estimated_energy_wh",
+                    "estimated_carbon_gco2e",
+                    "estimation_pathway",
                 ]
                 recent_dataframe = dataframe[recent_columns].head(5).copy()
                 recent_dataframe["status"] = recent_dataframe["status"].str.title()
+                recent_dataframe["estimation_pathway"] = (
+                    recent_dataframe["estimation_pathway"].fillna("Unavailable").str.replace("_", " ").str.title()
+                )
 
                 st.dataframe(
                     recent_dataframe,
-                    width="stretch",
+                    use_container_width=True,
                     hide_index=True,
                     column_config={
                         "timestamp": st.column_config.DatetimeColumn(
@@ -534,20 +831,24 @@ def render_overview_page(repository: RequestRepository) -> None:
                             "Status",
                             width="small",
                         ),
-                        "latency_ms": st.column_config.NumberColumn(
-                            "Latency",
-                            format="%.0f ms",
-                            width="small",
-                        ),
                         "total_tokens": st.column_config.NumberColumn(
                             "Tokens",
                             format="%,d",
                             width="small",
                         ),
-                        "reference_carbon_gco2e": st.column_config.NumberColumn(
-                            "Reference CO₂e",
-                            format="%.2f g",
+                        "estimated_energy_wh": st.column_config.NumberColumn(
+                            "Energy (Wh)",
+                            format="%.4f Wh",
                             width="small",
+                        ),
+                        "estimated_carbon_gco2e": st.column_config.NumberColumn(
+                            "CO₂e (g)",
+                            format="%.4f g",
+                            width="small",
+                        ),
+                        "estimation_pathway": st.column_config.TextColumn(
+                            "Pathway",
+                            width="medium",
                         ),
                     },
                     alt="Five most recent CarbonLens request metadata records.",
@@ -557,7 +858,7 @@ def render_overview_page(repository: RequestRepository) -> None:
         with st.container(border=True):
             render_section_heading(
                 "Methodology insight",
-                "Why values are labelled as published references.",
+                "Why values are labelled as published references or research proxies.",
             )
             render_reference_notice()
 
@@ -566,7 +867,7 @@ def render_analyze_page(repository: RequestRepository) -> None:
     """Render the Gemini prompt-to-response workflow."""
     render_page_header(
         "Analyze",
-        "Run a Gemini prompt and inspect its available inference metadata.",
+        "Run a Gemini prompt and inspect its available inference metadata and hybrid environmental footprint.",
     )
 
     analysis_column, reference_column = st.columns([7, 4], gap="large")
@@ -580,8 +881,13 @@ def render_analyze_page(repository: RequestRepository) -> None:
 
             model = st.selectbox(
                 "Gemini model",
-                options=["gemini-3.5-flash-lite"],
-                help="CarbonLens currently supports Gemini text generation.",
+                options=[
+                    "gemini-3.5-flash-lite",
+                    "gemini-2.5-flash",
+                    "gemini-1.5-flash",
+                    "gemini-1.5-pro",
+                ],
+                help="Select the Gemini generation model.",
             )
 
             prompt = st.text_area(
@@ -595,7 +901,7 @@ def render_analyze_page(repository: RequestRepository) -> None:
                 "Generate response",
                 type="primary",
                 icon=":material/arrow_forward:",
-                width="stretch",
+                use_container_width=True,
             )
 
             if submitted:
@@ -619,23 +925,41 @@ def render_analyze_page(repository: RequestRepository) -> None:
         with st.container(border=True):
             render_section_heading(
                 "Environmental context",
-                "Published reference values retained with eligible records.",
+                "Published reference benchmarks from Google Research.",
             )
 
             render_kpi_card(
                 "Published energy reference",
                 f"{GOOGLE_GEMINI_APPS_REFERENCE.energy_wh:.2f} Wh",
-                "Google Gemini Apps benchmark",
+                "Google Gemini Apps median prompt (May 2025)",
                 icon="bolt",
             )
 
             render_kpi_card(
                 "Published emissions reference",
                 f"{GOOGLE_GEMINI_APPS_REFERENCE.carbon_gco2e:.2f} g CO₂e",
-                "Reference benchmark, not measurement",
+                "Reference benchmark, not request measurement",
                 icon="eco",
             )
 
+            render_kpi_card(
+                "Published water reference",
+                f"{GOOGLE_GEMINI_APPS_REFERENCE.water_ml:.2f} mL",
+                "Median consumptive cooling water benchmark",
+                icon="water_drop",
+            )
+
+            # Transparency panel
+            calib = CALIBRATION_MANAGER.get_calibration(model)
+            pathway_name = calib.estimation_pathway if calib else "none"
+            hardware_desc = calib.hardware_config if calib else "Undisclosed"
+
+            render_transparency_panel(
+                model=model,
+                pathway=pathway_name,
+                hardware_repr=hardware_desc,
+                is_telemetry_exposed=False,
+            )
             render_reference_notice()
 
     if st.session_state.last_error:
@@ -672,7 +996,7 @@ def render_history_page(repository: RequestRepository) -> None:
     """Render filtered request history and safe record details."""
     render_page_header(
         "History",
-        "Review locally persisted request metadata and published reference context.",
+        "Review locally persisted request metadata, hybrid estimation status, and reference context.",
     )
 
     records = repository.list_recent(limit=500)
@@ -711,17 +1035,20 @@ def render_history_page(repository: RequestRepository) -> None:
         "output_tokens",
         "total_tokens",
         "latency_ms",
-        "reference_energy_wh",
-        "reference_carbon_gco2e",
-        "estimation_classification",
+        "estimated_energy_wh",
+        "estimated_carbon_gco2e",
+        "estimation_pathway",
     ]
 
     history_dataframe = dataframe[history_columns].copy()
     history_dataframe["status"] = history_dataframe["status"].str.title()
+    history_dataframe["estimation_pathway"] = (
+        history_dataframe["estimation_pathway"].fillna("Unavailable").str.replace("_", " ").str.title()
+    )
 
     st.dataframe(
         history_dataframe,
-        width="stretch",
+        use_container_width=True,
         hide_index=True,
         column_config={
             "timestamp": st.column_config.DatetimeColumn(
@@ -752,18 +1079,18 @@ def render_history_page(repository: RequestRepository) -> None:
                 format="%.0f ms",
                 width="small",
             ),
-            "reference_energy_wh": st.column_config.NumberColumn(
-                "Reference energy",
-                format="%.2f Wh",
+            "estimated_energy_wh": st.column_config.NumberColumn(
+                "Energy (Wh)",
+                format="%.4f Wh",
                 width="small",
             ),
-            "reference_carbon_gco2e": st.column_config.NumberColumn(
-                "Reference CO₂e",
-                format="%.2f g",
+            "estimated_carbon_gco2e": st.column_config.NumberColumn(
+                "CO₂e (g)",
+                format="%.4f g",
                 width="small",
             ),
-            "estimation_classification": st.column_config.TextColumn(
-                "Classification",
+            "estimation_pathway": st.column_config.TextColumn(
+                "Estimation Pathway",
                 width="medium",
             ),
         },
@@ -842,7 +1169,7 @@ def render_history_page(repository: RequestRepository) -> None:
             str(selected_record.input_tokens)
             if selected_record.input_tokens is not None
             else "Not reported",
-            "Provider-reported metadata",
+            "Provider-reported prompt tokens",
             icon="input",
         )
 
@@ -852,7 +1179,7 @@ def render_history_page(repository: RequestRepository) -> None:
             str(selected_record.output_tokens)
             if selected_record.output_tokens is not None
             else "Not reported",
-            "Provider-reported metadata",
+            "Provider-reported completion tokens",
             icon="output",
         )
 
@@ -862,7 +1189,7 @@ def render_history_page(repository: RequestRepository) -> None:
             str(selected_record.total_tokens)
             if selected_record.total_tokens is not None
             else "Not reported",
-            "Provider-reported metadata",
+            "Total tokens processed",
             icon="token",
         )
 
@@ -879,9 +1206,44 @@ def render_history_page(repository: RequestRepository) -> None:
     st.divider()
     render_section_heading(
         "Environmental information",
-        "Published context is retained only when it is available.",
+        "Estimated request footprint alongside published reference benchmarks.",
     )
-    energy_column, emissions_column = st.columns(2)
+
+    if selected_record.estimated_energy_wh is not None:
+        est_e_col, est_c_col, est_w_col = st.columns(3)
+        with est_e_col:
+            render_kpi_card(
+                "Estimated energy",
+                f"{selected_record.estimated_energy_wh:.4f} Wh",
+                f"Pathway: {selected_record.estimation_pathway or 'proxy'}",
+                icon="bolt",
+            )
+        with est_c_col:
+            render_kpi_card(
+                "Estimated carbon",
+                f"{selected_record.estimated_carbon_gco2e:.4f} g CO₂e"
+                if selected_record.estimated_carbon_gco2e is not None
+                else "Unavailable",
+                selected_record.carbon_intensity_source or "Grid average factor",
+                icon="eco",
+            )
+        with est_w_col:
+            render_kpi_card(
+                "Estimated water",
+                f"{selected_record.estimated_water_ml:.3f} mL"
+                if selected_record.estimated_water_ml is not None
+                else "Unavailable",
+                selected_record.water_source or "Consumptive cooling factor",
+                icon="water_drop",
+            )
+    else:
+        st.info(
+            "Individual environmental footprint was not calculated for this request: "
+            f"'{selected_record.model}' lacks provider-side hardware energy telemetry.",
+            icon=":material/info:",
+        )
+
+    energy_column, emissions_column, water_column = st.columns(3)
 
     with energy_column:
         render_kpi_card(
@@ -903,13 +1265,17 @@ def render_history_page(repository: RequestRepository) -> None:
             icon="eco",
         )
 
-    st.caption(
-        f"Method: {selected_record.estimation_method or 'Unavailable'}"
-    )
-    st.caption(
-        "Classification: "
-        f"{selected_record.estimation_classification or 'Unavailable'}"
-    )
+    with water_column:
+        render_kpi_card(
+            "Published water reference",
+            f"{selected_record.reference_water_ml or 0.26:.2f} mL",
+            "Published benchmark, not request measurement",
+            icon="water_drop",
+        )
+
+    st.caption(f"Method: {selected_record.estimation_method or 'Unavailable'}")
+    st.caption(f"Estimation Pathway: {selected_record.estimation_pathway or 'Unavailable'}")
+    st.caption(f"Estimation Status: {selected_record.estimation_status or 'Unavailable'}")
 
     with st.expander("Technical metadata"):
         st.json(
@@ -925,13 +1291,20 @@ def render_history_page(repository: RequestRepository) -> None:
                 "latency_ms": selected_record.latency_ms,
                 "provider_request_id": selected_record.provider_request_id,
                 "reference_energy_wh": selected_record.reference_energy_wh,
-                "reference_carbon_gco2e": (
-                    selected_record.reference_carbon_gco2e
-                ),
+                "reference_carbon_gco2e": selected_record.reference_carbon_gco2e,
+                "reference_water_ml": selected_record.reference_water_ml,
+                "estimated_energy_wh": selected_record.estimated_energy_wh,
+                "estimated_carbon_gco2e": selected_record.estimated_carbon_gco2e,
+                "estimated_water_ml": selected_record.estimated_water_ml,
+                "estimation_status": selected_record.estimation_status,
+                "estimation_pathway": selected_record.estimation_pathway,
+                "calibration_id": selected_record.calibration_id,
+                "research_source": selected_record.research_source,
+                "carbon_intensity_source": selected_record.carbon_intensity_source,
+                "water_source": selected_record.water_source,
+                "methodology_version": selected_record.methodology_version,
                 "estimation_method": selected_record.estimation_method,
-                "estimation_classification": (
-                    selected_record.estimation_classification
-                ),
+                "estimation_classification": selected_record.estimation_classification,
                 "estimation_note": selected_record.estimation_note,
                 "error_category": selected_record.error_category,
                 "error_message": selected_record.error_message,

@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "benchmarks": {
+    "google_gemini_apps_may_2025": {
+      "id": "google_gemini_apps_may_2025",
+      "title": "Google Gemini Apps Median Text Prompt Benchmark",
+      "author": "Cooper Elsworth, Keguo Huang, David Patterson, Jeff Dean, Amin Vahdat, et al.",
+      "organization": "Google",
+      "citation": "Elsworth et al. (2025), 'Measuring the Environmental Impact of Delivering AI at Google Scale', arXiv:2508.15734",
+      "url": "https://arxiv.org/abs/2508.15734",
+      "publication_date": "2025-08-21",
+      "evaluation_period": "May 2025",
+      "metrics": {
+        "energy_wh": 0.24,
+        "carbon_gco2e": 0.03,
+        "water_ml": 0.26
+      },
+      "measurement_boundary": "Full serving system: active accelerator (TPU), host CPU and DRAM, provisioned idle machine capacity, data-center PUE (~1.10)",
+      "workload_type": "Median production Gemini Apps text prompt (consumer application interface)",
+      "explanation": "Published reference values from Google's comprehensive full-stack production measurement in May 2025. These represent population-level median metrics for consumer Gemini Apps interactions, not direct telemetry or measurements of an individual Gemini API developer request."
+    }
+  }
+}
